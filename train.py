@@ -1,0 +1,159 @@
+"""模型训练入口脚本。
+
+运行本文件会完成一次完整训练流程：设置随机种子、读取数据、划分训练/验证集、
+创建模型、训练多个 epoch、在验证集上评估，并保存验证 F1 最好的模型权重。
+"""
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, Subset
+
+import configs
+from utils.data_utils import get_transforms, split_train_val_indices
+from utils.dataset import ImageClassificationDataset
+from utils.label_utils import save_label_mapping
+from utils.logging_utils import log_message, print_table
+from model import get_model, save_model
+from utils.reproducibility import set_seed
+from utils.train_utils import train_one_epoch, validate
+from utils.visualization import show_augmented_images
+
+
+def main():
+    """组织并执行完整训练流程。"""
+    # 固定随机种子，尽量保证数据划分和训练过程可复现。
+    set_seed(configs.SEED)
+
+    # 确保输出目录存在，用于保存模型权重和标签映射。
+    configs.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 根据 configs.DEVICE 选择 CPU 或 GPU。
+    device = torch.device(configs.DEVICE)
+    log_message(f"Using device: {device}")
+
+    # 构建训练和验证使用的图像预处理流程。
+    train_transform, val_transform = get_transforms()
+
+    # 读取完整训练数据。训练集使用带随机增强的 transform。
+    train_full_dataset = ImageClassificationDataset(
+        csv_file=configs.TRAIN_VAL_CSV,
+        image_dir=configs.IMAGE_DIR,
+        transform=train_transform,
+        has_label=True,
+    )
+
+    # 调试模式下展示增强后的图片，方便人工检查数据是否正常。
+    if configs.TEST:
+        show_augmented_images(dataset=train_full_dataset)
+
+    # 从训练数据中获取类别映射和类别数量。
+    class_to_idx = train_full_dataset.class_to_idx
+    num_classes = len(class_to_idx)
+
+    # 如果配置中写死了类别数量，则检查它和 CSV 中实际类别数是否一致。
+    if configs.NUM_CLASSES is not None and configs.NUM_CLASSES != num_classes:
+        raise ValueError(
+            f"configs.NUM_CLASSES={configs.NUM_CLASSES}, but train.csv has {num_classes} classes."
+        )
+
+    # 保存标签映射，预测脚本需要用它把模型输出下标还原成类别名。
+    save_label_mapping(class_to_idx, configs.LABEL_MAPPING_PATH)
+
+    # 验证集使用确定性的 transform，并复用训练集类别映射。
+    val_full_dataset = ImageClassificationDataset(
+        csv_file=configs.TRAIN_VAL_CSV,
+        image_dir=configs.IMAGE_DIR,
+        transform=val_transform,
+        class_to_idx=class_to_idx,
+        has_label=True,
+    )
+
+    # 从同一个 train_val.csv 中划分训练和验证索引。
+    train_indices, val_indices = split_train_val_indices(
+        num_samples=len(train_full_dataset),
+        val_ratio=configs.VAL_RATIO,
+        seed=configs.SEED,
+    )
+
+    # Subset 根据索引从完整数据集中取出训练子集和验证子集。
+    train_dataset = Subset(train_full_dataset, train_indices)
+    val_dataset = Subset(val_full_dataset, val_indices)
+
+    # DataLoader 负责按 batch 读取数据，并在训练集上打乱样本顺序。
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=configs.BATCH_SIZE,
+        shuffle=True,
+        num_workers=configs.NUM_WORKERS,
+        pin_memory=(device.type == "cuda"),
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=configs.BATCH_SIZE,
+        shuffle=False,
+        num_workers=configs.NUM_WORKERS,
+        pin_memory=(device.type == "cuda"),
+    )
+
+    # 创建模型并移动到指定设备。
+    model = get_model(
+        num_classes=num_classes,
+        model_name=configs.MODEL_NAME,
+        pretrained=configs.PRETRAINED,
+        freeze_backbone=configs.FREEZE_BACKBONE,
+    )
+    model = model.to(device)
+
+    # 多分类任务使用交叉熵损失；优化器使用 Adam。
+    criterion = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(
+        model.parameters(),
+        lr=configs.LEARNING_RATE,
+        weight_decay=configs.WEIGHT_DECAY,
+    )
+
+    # 用验证集 F1 选择最佳模型。
+    best_val_f1 = 0.0
+
+    for epoch in range(configs.NUM_EPOCHS):
+        train_result = train_one_epoch(
+            model=model,
+            data_loader=train_loader,
+            criterion=criterion,
+            optimizer=optimizer,
+            device=device,
+            epoch=epoch + 1,
+            num_epochs=configs.NUM_EPOCHS,
+            num_classes=configs.NUM_CLASSES,
+            metrics=configs.TRAIN_METRICS,
+        )
+
+        val_result = validate(
+            model=model,
+            data_loader=val_loader,
+            criterion=criterion,
+            device=device,
+            epoch=epoch + 1,
+            num_epochs=configs.NUM_EPOCHS,
+            num_classes=configs.NUM_CLASSES,
+            metrics=configs.VAL_METRICS,
+        )
+
+        # 打印当前 epoch 的训练和验证指标。
+        print_table(train_result, val_result, epoch, print_fn=log_message)
+
+        # 如果当前验证 F1 更高，就覆盖保存最佳模型权重。
+        if val_result["f1"] > best_val_f1:
+            best_val_f1 = val_result["f1"]
+            save_model(model, configs.BEST_MODEL_PATH)
+            log_message(f"Saved best model to: {configs.BEST_MODEL_PATH}")
+
+        log_message(
+            "Current val F1: {:.4f}".format(val_result["f1"])
+            + "\tBest val F1: {:.4f}".format(best_val_f1)
+            + "\n"
+        )
+
+
+if __name__ == "__main__":
+    main()
