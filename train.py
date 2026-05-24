@@ -15,6 +15,7 @@ from utils.label_utils import save_label_mapping
 from utils.logging_utils import log_message, print_table
 from model import get_model, save_model
 from utils.reproducibility import set_seed
+from utils.checkpoint import load_checkpoint, save_checkpoint
 from utils.train_utils import train_one_epoch, validate
 from utils.visualization import show_augmented_images
 
@@ -114,8 +115,32 @@ def main():
 
     # 用验证集 F1 选择最佳模型。
     best_val_f1 = 0.0
+    start_epoch = 0
 
-    for epoch in range(configs.NUM_EPOCHS):
+    if configs.RESUME_FROM_CHECKPOINT and configs.CHECKPOINT_PATH.exists():
+        checkpoint_info = load_checkpoint(
+            path=configs.CHECKPOINT_PATH,
+            model=model,
+            optimizer=optimizer,
+            device=device,
+        )
+        start_epoch = checkpoint_info["completed_epoch"]
+        best_val_f1 = checkpoint_info["best_val_f1"]
+        log_message(
+            f"Resumed from checkpoint: {configs.CHECKPOINT_PATH} "
+            f"(completed_epoch={start_epoch}, best_val_f1={best_val_f1:.4f})"
+        )
+    elif configs.RESUME_FROM_CHECKPOINT:
+        log_message(f"No checkpoint found at: {configs.CHECKPOINT_PATH}. Starting from epoch 1.")
+
+    if start_epoch >= configs.NUM_EPOCHS:
+        log_message(
+            f"Checkpoint already completed {start_epoch} epochs; "
+            f"NUM_EPOCHS={configs.NUM_EPOCHS}. Nothing to train."
+        )
+        return
+
+    for epoch in range(start_epoch, configs.NUM_EPOCHS):
         train_result = train_one_epoch(
             model=model,
             data_loader=train_loader,
@@ -153,6 +178,19 @@ def main():
             + "\tBest val F1: {:.4f}".format(best_val_f1)
             + "\n"
         )
+
+        save_checkpoint(
+            path=configs.CHECKPOINT_PATH,
+            model=model,
+            optimizer=optimizer,
+            completed_epoch=epoch + 1,
+            best_val_f1=best_val_f1,
+            extra={
+                "model_name": configs.MODEL_NAME,
+                "num_classes": num_classes,
+            },
+        )
+        log_message(f"Saved checkpoint to: {configs.CHECKPOINT_PATH}")
 
 
 if __name__ == "__main__":

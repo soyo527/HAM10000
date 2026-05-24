@@ -28,6 +28,7 @@ TEST_CSV = DATA_DIR / "test.csv"
 OUTPUT_DIR = BASE_DIR / "outputs"
 BEST_MODEL_PATH = OUTPUT_DIR / "best_model.pth"
 LABEL_MAPPING_PATH = OUTPUT_DIR / "label_mapping.json"
+CHECKPOINT_PATH = OUTPUT_DIR / "latest_checkpoint.pth"
 
 
 # =========================
@@ -52,6 +53,9 @@ BATCH_SIZE = 64
 
 # 完整训练轮数。
 NUM_EPOCHS = 50
+
+# Set to True to continue from CHECKPOINT_PATH when the file exists.
+RESUME_FROM_CHECKPOINT = False
 
 # Adam 优化器的学习率和权重衰减系数。
 LEARNING_RATE = 1e-4
