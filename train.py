@@ -117,6 +117,12 @@ def main():
     best_val_f1 = 0.0
     start_epoch = 0
 
+    log_message(
+        f"Resume enabled: {configs.RESUME_FROM_CHECKPOINT}; "
+        f"checkpoint path: {configs.CHECKPOINT_PATH}; "
+        f"exists: {configs.CHECKPOINT_PATH.exists()}"
+    )
+
     if configs.RESUME_FROM_CHECKPOINT and configs.CHECKPOINT_PATH.exists():
         checkpoint_info = load_checkpoint(
             path=configs.CHECKPOINT_PATH,
@@ -131,7 +137,9 @@ def main():
             f"(completed_epoch={start_epoch}, best_val_f1={best_val_f1:.4f})"
         )
     elif configs.RESUME_FROM_CHECKPOINT:
-        log_message(f"No checkpoint found at: {configs.CHECKPOINT_PATH}. Starting from epoch 1.")
+        raise FileNotFoundError(
+            f"RESUME_FROM_CHECKPOINT=True, but checkpoint does not exist: {configs.CHECKPOINT_PATH}"
+        )
 
     if start_epoch >= configs.NUM_EPOCHS:
         log_message(

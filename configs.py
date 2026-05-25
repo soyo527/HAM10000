@@ -55,7 +55,7 @@ BATCH_SIZE = 64
 NUM_EPOCHS = 50
 
 # Set to True to continue from CHECKPOINT_PATH when the file exists.
-RESUME_FROM_CHECKPOINT = False
+RESUME_FROM_CHECKPOINT = True
 
 # Adam 优化器的学习率和权重衰减系数。
 LEARNING_RATE = 1e-4
