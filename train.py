@@ -16,6 +16,13 @@ from utils.logging_utils import log_message, print_table
 from model import get_model, save_model
 from utils.reproducibility import set_seed
 from utils.checkpoint import load_checkpoint, save_checkpoint
+from utils.history import (
+    append_epoch_result,
+    create_history,
+    load_history,
+    save_history,
+    trim_history,
+)
 from utils.train_utils import train_one_epoch, validate
 from utils.visualization import show_augmented_images
 
@@ -123,6 +130,29 @@ def main():
         f"exists: {configs.CHECKPOINT_PATH.exists()}"
     )
 
+    # 训练历史 JSON 的元信息只保存和本次实验配置直接相关的内容。
+    # 真正每轮变化的 loss、accuracy、F1 等指标，会在每个 epoch 结束后追加到 epochs 列表。
+    history_metadata = {
+        "model_name": configs.MODEL_NAME,
+        "num_classes": num_classes,
+        "batch_size": configs.BATCH_SIZE,
+        "num_epochs": configs.NUM_EPOCHS,
+        "learning_rate": configs.LEARNING_RATE,
+        "weight_decay": configs.WEIGHT_DECAY,
+        "seed": configs.SEED,
+        "train_history_path": str(configs.TRAIN_HISTORY_PATH),
+    }
+
+    # 如果是续训，就读取已有 JSON，让后续 epoch 接在旧记录后面。
+    # 如果不是续训，就创建新的历史对象，避免把上一次实验的曲线混到这一次里面。
+    if configs.RESUME_FROM_CHECKPOINT:
+        history = load_history(
+            path=configs.TRAIN_HISTORY_PATH,
+            metadata=history_metadata,
+        )
+    else:
+        history = create_history(metadata=history_metadata)
+
     if configs.RESUME_FROM_CHECKPOINT and configs.CHECKPOINT_PATH.exists():
         checkpoint_info = load_checkpoint(
             path=configs.CHECKPOINT_PATH,
@@ -136,6 +166,9 @@ def main():
             f"Resumed from checkpoint: {configs.CHECKPOINT_PATH} "
             f"(completed_epoch={start_epoch}, best_val_f1={best_val_f1:.4f})"
         )
+        # checkpoint 以 completed_epoch 为准，历史 JSON 也修剪到同一个位置。
+        # 这样即使之前 JSON 里残留了更后面的记录，续训时也不会出现重复或错位。
+        history = trim_history(history, completed_epoch=start_epoch)
     elif configs.RESUME_FROM_CHECKPOINT:
         raise FileNotFoundError(
             f"RESUME_FROM_CHECKPOINT=True, but checkpoint does not exist: {configs.CHECKPOINT_PATH}"
@@ -186,6 +219,20 @@ def main():
             + "\tBest val F1: {:.4f}".format(best_val_f1)
             + "\n"
         )
+
+        # 每个 epoch 结束后，把训练集和验证集指标一起追加到 JSON。
+        # JSON 文件是给后续检查和画图用的；checkpoint 文件是给恢复训练用的。
+        current_lr = optimizer.param_groups[0]["lr"]
+        history = append_epoch_result(
+            history=history,
+            epoch=epoch + 1,
+            train_result=train_result,
+            val_result=val_result,
+            best_val_f1=best_val_f1,
+            learning_rate=current_lr,
+        )
+        save_history(configs.TRAIN_HISTORY_PATH, history)
+        log_message(f"Saved training history to: {configs.TRAIN_HISTORY_PATH}")
 
         save_checkpoint(
             path=configs.CHECKPOINT_PATH,

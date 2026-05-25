@@ -29,6 +29,8 @@ OUTPUT_DIR = BASE_DIR / "outputs"
 BEST_MODEL_PATH = OUTPUT_DIR / "best_model.pth"
 LABEL_MAPPING_PATH = OUTPUT_DIR / "label_mapping.json"
 CHECKPOINT_PATH = OUTPUT_DIR / "latest_checkpoint.pth"
+# 每轮训练/验证指标会保存到这个 JSON 文件，方便后续检查和画曲线。
+TRAIN_HISTORY_PATH = OUTPUT_DIR / "train_history.json"
 
 
 # =========================
@@ -54,7 +56,7 @@ BATCH_SIZE = 64
 # 完整训练轮数。
 NUM_EPOCHS = 50
 
-# Set to True to continue from CHECKPOINT_PATH when the file exists.
+# 是否从 CHECKPOINT_PATH 继续训练。为 True 时，如果 checkpoint 不存在会直接报错。
 RESUME_FROM_CHECKPOINT = True
 
 # Adam 优化器的学习率和权重衰减系数。
